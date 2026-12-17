@@ -1,0 +1,151 @@
+name: CI and Debian packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional Debian package version override (e.g. 2026.12.0-beta.1)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: rust:1.100.0-slim-trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libusb-1.0-0-dev gstreamer1.0-tools
+      - uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/cargo/registry/index
+            /usr/local/cargo/registry/cache
+            /usr/local/cargo/git/db
+            target
+          key: ${{ runner.os }}-test-trixie-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-test-trixie-
+      - name: Check formatting
+        run: |
+          rustup component add rustfmt
+          cargo fmt --all -- --check
+      - name: Run unit and integration tests
+        run: cargo test --locked -- --test-threads=4
+
+  deb:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up QEMU for arm64 package check
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@v3
+      - name: Compute Debian package version
+        id: ver
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -n "$INPUT_VERSION" ]]; then
+            VER="$INPUT_VERSION"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            BASE=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+            VER="${BASE}~git$(date -u +%Y%m%d).${GITHUB_SHA::7}"
+          fi
+          if [[ ! "$VER" =~ ^[0-9][0-9A-Za-z.+:~-]*$ ]]; then
+            echo "Invalid Debian version: $VER" >&2
+            exit 1
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Building Debian version: ${VER}"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deb-cache/cargo/registry/index
+            deb-cache/cargo/registry/cache
+            deb-cache/target
+          key: ${{ runner.os }}-deb-${{ matrix.arch }}-trixie-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-deb-${{ matrix.arch }}-trixie-
+      - name: Build Debian package (${{ matrix.arch }})
+        run: |
+          mkdir -p "$PWD/out" "$PWD/deb-cache/cargo" "$PWD/deb-cache/target"
+          IMAGE="gst-uvc-h26x-build:trixie-${{ matrix.arch }}"
+          docker build --build-arg DEBARCH=${{ matrix.arch }} -t "$IMAGE" packaging
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -v "$PWD:/src:ro" \
+            -v "$PWD/out:/out" \
+            -v "$PWD/deb-cache/cargo:/cargo" \
+            -v "$PWD/deb-cache/target:/target" \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_TARGET_DIR=/target \
+            -e RUSTUP_HOME=/usr/local/rustup \
+            -e HOME=/tmp \
+            -e PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            "$IMAGE" sh /src/packaging/make-deb.sh ${{ matrix.arch }} "${{ steps.ver.outputs.version }}"
+      - name: Load-check package in clean Debian trixie (${{ matrix.arch }})
+        run: sh packaging/load-check.sh ${{ matrix.arch }} "$PWD/out" "${{ steps.ver.outputs.version }}"
+      - name: Generate checksum
+        run: |
+          cd out
+          sha256sum *.deb > "SHA256SUMS-${{ matrix.arch }}"
+          cat "SHA256SUMS-${{ matrix.arch }}"
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: |
+            out/*.deb
+            out/SHA256SUMS-${{ matrix.arch }}
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, deb]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          path: dist
+          merge-multiple: true
+      - name: Generate combined SHA256SUMS
+        run: |
+          cd dist
+          rm -f SHA256SUMS-*
+          sha256sum *.deb > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          FLAGS=(--generate-notes --title "$TAG")
+          if [[ "$TAG" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          gh release create "$TAG" dist/*.deb dist/SHA256SUMS "${FLAGS[@]}"
