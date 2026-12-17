@@ -25,8 +25,8 @@ const DEFAULT_ISO_PACKETS: u32 = 32;
 const ISO_QUEUE_PACKETS: u32 = DEFAULT_TRANSFERS * DEFAULT_ISO_PACKETS;
 const AUTO_BATCH_MS: u32 = 12;
 
-// High Speed bInterval=1 delivers eight packets per millisecond. Round down
-// to whole milliseconds unless the frame itself allows less than one.
+// High Speed and SuperSpeed bInterval=1 deliver eight packets per millisecond.
+// Round down to whole milliseconds unless the frame itself allows less than one.
 fn batch_packets(frame: u32, interval: u32, ms: u32, requested_count: u32) -> u32 {
     let base = frame.min(DEFAULT_ISO_PACKETS);
     if ms == 0 {
@@ -633,13 +633,11 @@ impl UvcDevice {
                 let mut size = 0u32;
                 let mut microframe = false;
                 for ep in &a.endpoints {
-                    if let Some(b) = ep.ss_bytes_per_interval {
-                        size = b as u32;
-                        break;
-                    }
                     if ep.address == s.endpoint_address {
-                        let m = ep.max_packet_size as u32;
-                        size = (m & 0x07ff) * (1 + ((m >> 11) & 3));
+                        size = ep.ss_bytes_per_interval.map(u32::from).unwrap_or_else(|| {
+                            let m = ep.max_packet_size as u32;
+                            (m & 0x07ff) * (1 + ((m >> 11) & 3))
+                        });
                         microframe = self.high_speed && ep.interval == 1 && ep.attributes & 3 == 1;
                         break;
                     }

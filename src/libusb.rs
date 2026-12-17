@@ -122,6 +122,8 @@ mod ffi {
     pub const TRANSFER_TYPE_BULK: c_uchar = 2;
     pub const TRANSFER_TYPE_INTERRUPT: c_uchar = 3;
     pub const SPEED_HIGH: c_int = 3;
+    pub const SPEED_SUPER: c_int = 4;
+    pub const SPEED_SUPER_PLUS: c_int = 5;
 
     pub const TRANSFER_COMPLETED: c_int = 0;
     pub const TRANSFER_TIMED_OUT: c_int = 2;
@@ -342,7 +344,11 @@ impl Device for Dev {
         self.pid
     }
     fn high_speed(&self) -> bool {
-        unsafe { ffi::libusb_get_device_speed(self.dev.0) == ffi::SPEED_HIGH }
+        let speed = unsafe { ffi::libusb_get_device_speed(self.dev.0) };
+        matches!(
+            speed,
+            ffi::SPEED_HIGH | ffi::SPEED_SUPER | ffi::SPEED_SUPER_PLUS
+        )
     }
 
     /// libusb gives only the parsed configuration, so the wire bytes are

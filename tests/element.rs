@@ -2600,11 +2600,34 @@ fn iso_batch_ignores_other_endpoints() {
     *slow.config.last_mut().unwrap() = 2;
     let mut bulk = CameraSpec::h264();
     bulk.high_speed = true;
-    let mut companion = custom_cam(0x0110, &[], &[(1024, Some(8192))]);
-    companion.high_speed = true;
-    for cam in [full, slow, bulk, companion] {
+    for cam in [full, slow, bulk] {
         assert_eq!(stream_spec_with_batch(cam.clone(), 1, 0), stream_spec(cam));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn iso_batch_applies_to_superspeed_companion() {
+    let mut companion = custom_cam(0x0110, &[], &[(1024, Some(4096))]);
+    companion.high_speed = true;
+    let (auto_spec, _) = stream_spec(companion.clone());
+    assert_eq!(auto_spec.count, 36);
+    assert_eq!(
+        auto_spec.kind,
+        TransferKind::Iso {
+            packets: 88,
+            packet_size: 4096,
+        }
+    );
+    let (explicit_spec, _) = stream_spec_with_batch(companion, 8, 0);
+    assert_eq!(explicit_spec.count, 50);
+    assert_eq!(
+        explicit_spec.kind,
+        TransferKind::Iso {
+            packets: 64,
+            packet_size: 4096,
+        }
+    );
 }
 
 #[cfg(target_os = "linux")]

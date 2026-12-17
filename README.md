@@ -3,8 +3,8 @@
 `libuvcsrc` is a GStreamer source for UVC cameras that output H.264 or H.265.
 It's written in Rust using gstreamer-rs and libusb.
 
-**Experimental.** Isochronous streaming, PTZ controls and recovery through
-USB hubs still need testing with physical cameras.
+**Experimental.** H.265, PTZ controls and recovery through USB hubs still
+need testing with physical cameras.
 
 ## Build
 
@@ -70,8 +70,9 @@ outputs a byte stream with one access unit per buffer.
 | `max-payload`, `transfer-buffers` | USB payload size and number of transfers in flight (`0` for automatic) |
 | `deliverable-caps` | Modes offered by the open camera (read-only) |
 
-On Linux, `iso-batch-ms` targets 1–16 ms per High Speed isochronous transfer
-(`bInterval=1`). Shorter batches reduce buffering. Longer ones can save CPU.
+On Linux, `iso-batch-ms` targets 1–16 ms per High Speed or SuperSpeed
+isochronous transfer (`bInterval=1`). Shorter batches reduce buffering.
+Longer ones can save CPU.
 The default (`0`) selects up to 12 ms. To keep delivery even, it uses 10 ms
 instead of 12 ms when only 10 ms divides the frame interval exactly, as at
 25 fps. An explicit `transfer-buffers` count (clamped to 2–100) takes
@@ -96,7 +97,6 @@ Delete the directory to clear the cache.
 
 ## Known limits
 
-- Stopping just after entering `PLAYING` can take about a second.
 - Camera control requests can block indefinitely if the camera stops responding.
 - If another process reuses the control socket path during shutdown, the
   plugin may remove that socket.

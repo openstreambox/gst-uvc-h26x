@@ -61,7 +61,7 @@ pub trait Device: Send + Sync {
     fn address(&self) -> u8;
     fn vendor_id(&self) -> u16;
     fn product_id(&self) -> u16;
-    /// True only when the link is known to run at USB High Speed (480 Mb/s).
+    /// True only when the link is known to run at USB High Speed or SuperSpeed.
     fn high_speed(&self) -> bool {
         false
     }

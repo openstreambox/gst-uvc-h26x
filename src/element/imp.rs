@@ -1116,7 +1116,7 @@ impl ObjectImpl for UvcSrc {
                     .build(),
                 glib::ParamSpecUInt::builder("iso-batch-ms")
                     .blurb(
-                        "Target duration per Linux High Speed isochronous transfer on next stream \
+                        "Target duration per Linux High Speed or SuperSpeed isochronous transfer on next stream \
                          start. Shorter reduces buffering, longer can reduce CPU use. 0 = automatic.",
                     )
                     .maximum(MAX_ISO_BATCH_MS)
