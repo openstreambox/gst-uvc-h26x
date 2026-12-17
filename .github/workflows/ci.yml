@@ -1,9 +1,8 @@
-name: CI and Debian packages
+name: CI
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -16,7 +15,7 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: true
 
 jobs:
   zizmor:
@@ -99,8 +98,6 @@ jobs:
         run: |
           if [[ -n "$INPUT_VERSION" ]]; then
             VER="$INPUT_VERSION"
-          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            VER="${GITHUB_REF_NAME#v}"
           else
             BASE=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
             VER="${BASE}~git$(date -u +%Y%m%d).${GITHUB_SHA::7}"
@@ -160,38 +157,3 @@ jobs:
             out/*.deb
             out/SHA256SUMS-${{ matrix.arch }}
           if-no-files-found: error
-
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [zizmor, deny, test, deb]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: deb-*
-          path: dist
-          merge-multiple: true
-      - name: Generate combined SHA256SUMS
-        run: |
-          cd dist
-          rm -f SHA256SUMS-*
-          sha256sum *.deb > SHA256SUMS
-          cat SHA256SUMS
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*.deb
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          FLAGS=(--generate-notes --title "$TAG")
-          if [[ "$TAG" == *-* ]]; then
-            FLAGS+=(--prerelease)
-          fi
-          gh release create -R "${GITHUB_REPOSITORY}" "$TAG" dist/*.deb dist/SHA256SUMS "${FLAGS[@]}"
