@@ -58,9 +58,7 @@ pub fn strtol(s: &[u8], base: u32) -> Option<(Option<i64>, usize)> {
         && i + 1 < s.len()
         && s[i] == b'0'
         && (s[i + 1] == b'x' || s[i + 1] == b'X')
-        && s.get(i + 2)
-            .map(|c| (*c as char).is_digit(16))
-            .unwrap_or(false)
+        && s.get(i + 2).is_some_and(u8::is_ascii_hexdigit)
     {
         i += 2;
     }

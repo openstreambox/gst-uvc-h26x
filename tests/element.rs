@@ -241,7 +241,7 @@ fn pad_template() {
         .parse()
         .unwrap();
     assert!(t.caps().is_strictly_equal(&want));
-    assert_eq!(s0(&t.caps()).name(), "video/x-h264");
+    assert_eq!(s0(t.caps()).name(), "video/x-h264");
     assert_eq!(src.pads().len(), 1);
 }
 
@@ -2796,14 +2796,14 @@ fn payload_handling() {
     // differs. Handling the identifier before the error bit would release
     // that frame; the error bit marks it bad, and the frame ends at its own EOF.
     let (r, s) = payload_rig(None);
-    s.push_payloads(&[pay(&[2, 0x00 | 0x02], &idr_v(0))]);
+    s.push_payloads(&[pay(&[2, 0x02], &idr_v(0))]);
     assert_eq!(buf_bytes(&r.pull().unwrap()), idr_v(0));
     s.push_payloads(&[
         pay(&[2, 0x01], &idr_v(1)),
-        pay(&[2, 0x40 | 0x00], &[0xee; 4]),
+        pay(&[2, 0x40], &[0xee; 4]),
         pay(&[2, 0x01 | 0x02], &nal(1, &[0x9a, 0x01])),
     ]);
-    s.push_payloads(&[pay(&[2, 0x00 | 0x02], &idr_v(2))]);
+    s.push_payloads(&[pay(&[2, 0x02], &idr_v(2))]);
     assert_eq!(
         buf_bytes(&r.pull().unwrap()),
         idr_v(2),

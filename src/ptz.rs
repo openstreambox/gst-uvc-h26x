@@ -171,9 +171,11 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
+    type AnswerFn = Box<dyn Fn(u8, u8, &mut [u8]) -> UsbResult<usize>>;
+
     struct Fake {
         log: RefCell<Vec<(u8, u8, Vec<u8>)>>,
-        answer: Box<dyn Fn(u8, u8, &mut [u8]) -> UsbResult<usize>>,
+        answer: AnswerFn,
     }
     impl ControlXfer for Fake {
         fn xfer(&self, req: u8, sel: u8, data: &mut [u8]) -> UsbResult<usize> {

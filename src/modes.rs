@@ -246,7 +246,9 @@ mod tests {
         C(u32, u32, u32),
     }
 
-    fn cam(fmts: &[([u8; 16], Vec<(u16, u16, I)>)], mjpeg: bool) -> Descriptors {
+    type TestFmt = ([u8; 16], Vec<(u16, u16, I)>);
+
+    fn cam(fmts: &[TestFmt], mjpeg: bool) -> Descriptors {
         let mut vs = Vec::new();
         let mut fi = 1u8;
         for (g, frames) in fmts {
