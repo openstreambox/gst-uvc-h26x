@@ -1,0 +1,29 @@
+[package]
+name = "gst-libuvch264src"
+version = "2026.12.0"
+edition = "2021"
+license = "LGPL-2.1-or-later"
+repository = "https://github.com/openstreambox/gst-uvc-h26x"
+publish = false
+description = "GStreamer source for UVC cameras with H.264 or H.265 output"
+
+[lib]
+name = "gstlibuvch264src"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+gst = { package = "gstreamer", version = "0.25" }
+gst-base = { package = "gstreamer-base", version = "0.25" }
+glib = "0.22"
+libc = "0.2"
+memchr = "2"
+smallvec = "1"
+
+[dev-dependencies]
+gst-app = { package = "gstreamer-app", version = "0.25" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "unwind"
