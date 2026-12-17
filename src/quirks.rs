@@ -53,7 +53,7 @@ pub fn filter_caps(caps: &gst::CapsRef, vendor: u32, product: u32) -> (gst::Caps
                     out_mut.append_structure_full(s.to_owned(), Some(feat.to_owned()));
                 }
             } else if let Ok(range) = fr.get::<gst::FractionRange>() {
-                let c = if area == 0 { None } else { Some(r / area) };
+                let c = r.checked_div(area);
                 let (lo, hi) = (range.min(), range.max());
                 match c {
                     Some(c) if rate_of(hi) > c => {
@@ -132,7 +132,7 @@ mod tests {
         let wh = |w: &str, h: &str, fr: &str| {
             format!(", width=(int){w}, height=(int){h}, framerate={fr}")
         };
-        let r = |w, h, fr, e: Option<&str>| assert_rows(&wh(w, h, fr), e.map(|x| x));
+        let r = |w, h, fr, e: Option<&str>| assert_rows(&wh(w, h, fr), e);
         r(
             "3840",
             "2160",

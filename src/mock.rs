@@ -45,9 +45,12 @@ impl Default for ProbeModel {
     }
 }
 
+pub type PanTiltModel = ([i32; 2], [i32; 2], [i32; 2], [i32; 2]);
+pub type FormatSpec<'a> = ([u8; 16], &'a [(u16, u16, &'a [u32])]);
+
 #[derive(Clone, Debug, Default)]
 pub struct PtzModel {
-    pub pan_tilt: Option<([i32; 2], [i32; 2], [i32; 2], [i32; 2])>, // min, max, res, cur
+    pub pan_tilt: Option<PanTiltModel>, // min, max, res, cur
     pub zoom: Option<(u16, u16, u16, u16)>,
     /// Bytes a GET of pan/tilt moves (None = 8).
     pub pt_len: Option<usize>,
@@ -92,11 +95,7 @@ impl CameraSpec {
     }
 
     /// Build a camera from (guid, [(w, h, discrete intervals)]) formats.
-    pub fn with_formats(
-        bcd: u16,
-        formats: &[([u8; 16], &[(u16, u16, &[u32])])],
-        iso: bool,
-    ) -> CameraSpec {
+    pub fn with_formats(bcd: u16, formats: &[FormatSpec<'_>], iso: bool) -> CameraSpec {
         let mut fmt = Vec::new();
         for (fi, (guid, frames)) in formats.iter().enumerate() {
             fmt.extend(format_guid(
@@ -771,9 +770,8 @@ impl Handle for MockHandle {
                 _ => Err(ERR_PIPE),
             }
         }
-        .map(|n| {
+        .inspect(|_| {
             let _ = rt;
-            n
         })
     }
     fn reset_device(&self) -> i32 {
