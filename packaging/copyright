@@ -1,5 +1,6 @@
 GStreamer source for UVC cameras with H.264 or H.265 output
 Package: gstreamer1.0-libuvcsrc
+Source: https://github.com/openstreambox/gst-uvc-h26x
 
 Copyright (c) 2026 Paul Golmann and contributors
 
@@ -69,7 +70,9 @@ compiler-builtins that come from LLVM's compiler-rt after 19 January 2019 are
 (c) 2003-2019 University of Illinois at Urbana-Champaign and the LLVM
 contributors, under Apache-2.0 with the LLVM exception.
 
-  The Rust standard library        (c) The Rust Project Developers
+  The Rust standard library        (c) The Rust Project Contributors,
+                                   (c) 2017, 2020 The Rust Project Developers
+    core::slice::memchr            (c) 2015 Andrew Gallant, bluss and Nicolas Koch
     std::sync::mpmc                (c) 2019 The Crossbeam Project Developers
     backtrace                      (c) 2014 Alex Crichton
     compiler-builtins              (c) 2009-2016 the contributors listed in the
@@ -81,11 +84,13 @@ contributors, under Apache-2.0 with the LLVM exception.
                                    (c) 2003-2009 Steven G. Kargl,
                                    (c) 2003-2009 Bruce D. Evans,
                                    (c) 2008 Stephen L. Moshier,
-                                   (c) 2017-2018 Arm Limited
+                                   (c) 2017-2018 Arm Limited,
+                                   (c) 2021-2022 Alexei Sibidanov (CORE-MATH)
   addr2line 0.27.1                 (c) 2016-2018 The gimli Developers
-  adler2                           (c) the adler2 authors
+  adler2 2.0.1                     (c) Jonas Schievink, (c) oyvindln
   cfg-if 1.0.4                     (c) 2014 Alex Crichton
-  gimli 0.34.0                     (c) 2015 The Rust Project Developers
+  gimli 0.34.0                     (c) 2015 The Rust Project Developers,
+                                   (c) 2016 The rust-dwarf Developers
   hashbrown 0.17.1                 (c) 2016 Amanieu d'Antras
   libc 0.2.189                     (c) The Rust Project Developers
   memchr 2.8.3                     (c) 2015 Andrew Gallant

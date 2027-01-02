@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Host side: build the image and both packages. Usage:
 #   packaging/build-debs.sh <version> <out-dir> <cargo-cache-dir>

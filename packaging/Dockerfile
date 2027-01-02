@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Debian trixie build environment (glibc 2.41, GStreamer 1.26). The GStreamer
 # development packages of two architectures cannot be installed side by side,

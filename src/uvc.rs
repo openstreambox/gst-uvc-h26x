@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 //! UVC device layer: open and close, probe and commit, stream start and stop,
@@ -24,6 +25,10 @@ pub const DEFAULT_TRANSFERS: u32 = 100;
 const DEFAULT_ISO_PACKETS: u32 = 32;
 const ISO_QUEUE_PACKETS: u32 = DEFAULT_TRANSFERS * DEFAULT_ISO_PACKETS;
 const AUTO_BATCH_MS: u32 = 12;
+/// The most bytes collected for one frame, even if the camera announces more.
+/// The largest picture of level 6.2 in H.264 and H.265 has 35 651 584 luma
+/// samples. In 4:2:0 with 10 bits it takes 63.75 MiB without any compression.
+const MAX_FRAME: u32 = 64 << 20;
 
 // High Speed and SuperSpeed bInterval=1 deliver eight packets per millisecond.
 // Round down to whole milliseconds unless the frame itself allows less than one.
@@ -682,8 +687,9 @@ impl UvcDevice {
                 packet_size: size,
             }
         } else {
+            // Every transfer gets a buffer of this size.
             TransferKind::Bulk {
-                length: st.max_payload(),
+                length: st.max_payload().min(MAX_FRAME),
             }
         };
         let mut spec = TransferSpec {
@@ -701,7 +707,7 @@ impl UvcDevice {
         });
         let sink = Arc::new(StreamSink {
             asm: Mutex::new(Assembler {
-                max_frame: st.max_frame_size(),
+                max_frame: st.max_frame_size().min(MAX_FRAME),
                 buf: Vec::new(),
                 bad: false,
                 fid: 0,
@@ -825,5 +831,42 @@ impl UvcDevice {
 impl Drop for UvcDevice {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::{CameraSpec, MockBackend, World};
+
+    /// A faulty camera announces 4 GiB for a frame and for a payload, and it
+    /// never ends a frame.
+    #[test]
+    fn endless_frame_is_cut() {
+        let mut cam = CameraSpec::h264();
+        cam.probe.frame_size = u32::MAX;
+        cam.probe.payload = u32::MAX;
+        let world = World::new(vec![cam]);
+        let usb = MockBackend::new(world.clone()).new_context().unwrap();
+        let dev = UvcDevice::open(&usb.devices().unwrap()[0], Arc::new(|_| ())).unwrap();
+        dev.probe_exchange(ModeRequest {
+            codec: CodecId::H264,
+            width: 1920,
+            height: 1080,
+            interval: 333_333,
+        })
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        dev.start_stream(Box::new(move |frame| tx.send(frame.len()).unwrap()))
+            .unwrap();
+        let stream = world.wait_stream(0, Duration::from_secs(1)).unwrap();
+        assert_eq!(stream.spec.kind, TransferKind::Bulk { length: 64 << 20 });
+        let send = |flags: u8| stream.push_payloads(&[[&[2, flags][..], &[0; 1 << 20]].concat()]);
+        // A large frame with an end passes whole.
+        (0..62).for_each(|_| send(0));
+        send(2);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(63 << 20));
+        (0..64).for_each(|_| send(1));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(64 << 20));
     }
 }

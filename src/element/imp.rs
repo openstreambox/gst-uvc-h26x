@@ -1,7 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 use crate::bitstream::{process_frame, Codec, Held, OutAu, ProcState};
-use crate::cache::{self, HomeSource, Key};
+use crate::cache::{self, Key};
 use crate::descriptors::is_uvc_device;
 use crate::modes;
 use crate::ptz::{PtzState, Which, WriteError};
@@ -22,7 +23,7 @@ use gst_base::subclass::prelude::*;
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -46,7 +47,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone)]
 pub struct Hooks {
     pub backend: Arc<dyn Backend>,
-    pub home: HomeSource,
+    /// The folder of the parameter-set files, if there is one.
+    pub cache_dir: Option<PathBuf>,
     pub sysfs_root: PathBuf,
     /// `Some(v)` replaces the XDG_RUNTIME_DIR lookup.
     pub xdg: Option<Option<OsString>>,
@@ -64,7 +66,7 @@ impl Default for Hooks {
     fn default() -> Self {
         Hooks {
             backend: crate::libusb::default_backend(),
-            home: HomeSource::default(),
+            cache_dir: cache::default_dir(),
             sysfs_root: PathBuf::from("/sys/bus/usb/devices"),
             xdg: None,
             wait_unit: Duration::from_secs(1),
@@ -175,10 +177,10 @@ impl Proc {
         (key, &mut self.held)
     }
 
-    fn load_sets(&mut self, home: &HomeSource) {
+    fn load_sets(&mut self, cache_dir: Option<&Path>) {
         let (key, held) = self.cache_entry();
         let mut lines = Vec::new();
-        cache::read(home, &key, held, &mut lines);
+        cache::read(cache_dir, &key, held, &mut lines);
         for line in lines {
             log(&line);
         }
@@ -605,10 +607,10 @@ impl UvcSrc {
     fn on_delivery(&self, obj: &super::UvcSrc, data: Vec<u8>) {
         // No clock, no processing, no log.
         let Some(clock) = obj.clock() else { return };
-        // An empty or oversized delivery is logged and changes no state, not
-        // even the base time.
-        if data.is_empty() || data.len() > crate::bitstream::MAX_DELIVERY {
-            log(&format!("ignoring delivery of {} bytes", data.len()));
+        // An empty delivery is logged and changes no state, not even the base
+        // time.
+        if data.is_empty() {
+            log("ignoring empty delivery");
             return;
         }
         let now = unsafe { gst::ffi::gst_clock_get_time(clock.to_glib_none().0) };
@@ -637,7 +639,7 @@ impl UvcSrc {
         if res.write_file {
             let (key, held) = p.cache_entry();
             let mut lines = Vec::new();
-            cache::write(&self.hooks().home, &key, held, &mut lines);
+            cache::write(self.hooks().cache_dir.as_deref(), &key, held, &mut lines);
             for line in lines {
                 log(&line);
             }
@@ -753,7 +755,7 @@ impl UvcSrc {
             let mut p = lock(&self.proc_);
             p.st.reset_reopen();
             if p.select(&sel.index) {
-                p.load_sets(&hooks.home);
+                p.load_sets(hooks.cache_dir.as_deref());
             }
         }
         self.transfer_rule(&uvc);
@@ -930,6 +932,9 @@ impl UvcSrc {
         let mut buf = gst::Buffer::from_mut_slice(au.data);
         {
             let b = buf.get_mut().unwrap();
+            if au.delta {
+                b.set_flags(gst::BufferFlags::DELTA_UNIT);
+            }
             unsafe {
                 let raw = b.as_mut_ptr();
                 let none = gst::ffi::GST_CLOCK_TIME_NONE;
@@ -1010,7 +1015,7 @@ impl UvcSrc {
             p.interval = interval;
             p.width = choice.width;
             p.height = choice.height;
-            p.load_sets(&self.hooks().home);
+            p.load_sets(self.hooks().cache_dir.as_deref());
         }
         lock(&self.session).mode = Some(mode);
         *lock(&self.latency) = Some(interval);

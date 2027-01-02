@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Build the plugin for one Debian architecture and pack it as
 # gstreamer1.0-libuvcsrc_<version>_<arch>.deb. Runs inside the image built

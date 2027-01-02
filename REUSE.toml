@@ -1,0 +1,9 @@
+version = 1
+
+# Cargo writes Cargo.lock. packaging/copyright quotes the notices of other
+# projects, and "override" keeps them from being read as its own.
+[[annotations]]
+path = ["Cargo.lock", "packaging/copyright"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Paul Golmann and contributors"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
