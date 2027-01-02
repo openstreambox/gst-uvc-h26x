@@ -687,8 +687,9 @@ impl UvcDevice {
                 packet_size: size,
             }
         } else {
+            // Every transfer gets a buffer of this size.
             TransferKind::Bulk {
-                length: st.max_payload(),
+                length: st.max_payload().min(MAX_FRAME),
             }
         };
         let mut spec = TransferSpec {
@@ -838,11 +839,13 @@ mod tests {
     use super::*;
     use crate::mock::{CameraSpec, MockBackend, World};
 
-    /// A faulty camera announces 4 GiB for a frame and never ends one.
+    /// A faulty camera announces 4 GiB for a frame and for a payload, and it
+    /// never ends a frame.
     #[test]
     fn endless_frame_is_cut() {
         let mut cam = CameraSpec::h264();
         cam.probe.frame_size = u32::MAX;
+        cam.probe.payload = u32::MAX;
         let world = World::new(vec![cam]);
         let usb = MockBackend::new(world.clone()).new_context().unwrap();
         let dev = UvcDevice::open(&usb.devices().unwrap()[0], Arc::new(|_| ())).unwrap();
@@ -857,6 +860,7 @@ mod tests {
         dev.start_stream(Box::new(move |frame| tx.send(frame.len()).unwrap()))
             .unwrap();
         let stream = world.wait_stream(0, Duration::from_secs(1)).unwrap();
+        assert_eq!(stream.spec.kind, TransferKind::Bulk { length: 64 << 20 });
         let send = |flags: u8| stream.push_payloads(&[[&[2, flags][..], &[0; 1 << 20]].concat()]);
         // A large frame with an end passes whole.
         (0..62).for_each(|_| send(0));

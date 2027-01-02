@@ -354,11 +354,20 @@ pub(crate) fn process_frame(
         {
             std::mem::take(&mut data).into_owned()
         } else {
-            let mut out = Vec::with_capacity(data.len() + 64);
+            let ps = if insert {
+                held.serialized(codec)
+            } else {
+                Vec::new()
+            };
+            // Only what this access unit needs: one frame can hold very many.
+            let size: usize = rest
+                .iter()
+                .map(|&(i, _)| units[i].end - units[i].start)
+                .sum();
+            let mut out = Vec::with_capacity(ps.len() + size);
             let mut inserted = false;
             for &(i, c) in &rest {
                 if insert && !inserted && c == Class::RandomAccess {
-                    let ps = held.serialized(codec);
                     if !ps.is_empty() {
                         out.extend_from_slice(&ps);
                         st.resend = false;
@@ -523,6 +532,19 @@ mod tests {
         let aus = process(pic.repeat(4));
         assert_eq!(aus.len(), 4);
         assert!(aus.iter().all(|au| au.data == pic));
+    }
+
+    /// One frame can hold very many access units. Each of them reserves only
+    /// what it needs, not the size of the frame.
+    #[test]
+    fn access_units_reserve_their_own_size() {
+        let (sps, pps) = (nal(true, &[0x67], &[1; 200]), nal(true, &[0x68], &[2; 9]));
+        let pictures = [h264(5, true), h264(1, true).repeat(999)].concat();
+        let frame = cat(&[&sps, &pps, &pictures]);
+        let r = run(&frame, &mut Held::default(), &mut ProcState::default(), 1);
+        assert_eq!(r.aus.len(), 1000);
+        let reserved: usize = r.aus.iter().map(|au| au.data.capacity()).sum();
+        assert!(reserved < 2 * frame.len(), "{reserved} of {}", frame.len());
     }
 
     #[test]

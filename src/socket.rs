@@ -37,13 +37,19 @@ pub fn default_path(xdg: Option<OsString>) -> Result<Vec<u8>, String> {
     Ok(p)
 }
 
+/// The most bytes of a command, without its line end.
+const MAX_COMMAND: usize = 254;
+
 /// The command in what one read returned, without its line end.
 pub fn extract_command(buf: &[u8]) -> Result<&[u8], &'static str> {
-    match buf.strip_suffix(b"\n") {
-        Some(line) => Ok(line.strip_suffix(b"\r").unwrap_or(line)),
-        None if buf.len() == 255 => Err("ERROR: command too long"),
-        None => Ok(buf),
+    let cmd = match buf.strip_suffix(b"\n") {
+        Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
+        None => buf,
+    };
+    if cmd.len() > MAX_COMMAND {
+        return Err("ERROR: command too long");
     }
+    Ok(cmd)
 }
 
 /// The `N` numbers of the command `name`: decimal, in the range of `i32`, each
@@ -322,8 +328,10 @@ fn serve(
             log("control socket client sent nothing in time; closed");
             continue;
         }
-        let mut buf = [0u8; 255];
-        let n = unsafe { libc::recv(c.as_raw_fd(), buf.as_mut_ptr() as *mut _, 255, 0) };
+        // One byte more than the longest command with CR LF, so a longer text
+        // is never taken for a whole command.
+        let mut buf = [0u8; MAX_COMMAND + 3];
+        let n = unsafe { libc::recv(c.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
         if n <= 0 {
             continue;
         }
@@ -405,14 +413,13 @@ mod tests {
         assert_eq!(extract_command(b"A\n\n"), Ok(&b"A\n"[..]));
         assert_eq!(extract_command(b"A\r"), Ok(&b"A\r"[..]));
         assert_eq!(extract_command(b"A\0"), Ok(&b"A\0"[..]));
-        assert_eq!(
-            extract_command(&[b'x'; 255]),
-            Err("ERROR: command too long")
-        );
-        let mut v = vec![b'x'; 254];
-        v.push(b'\n');
-        assert_eq!(extract_command(&v).unwrap().len(), 254);
-        assert_eq!(extract_command(&[b'x'; 254]).unwrap().len(), 254);
+        // The line end does not count for the limit.
+        for end in ["", "\n", "\r\n"] {
+            let sent = |n| ["x".repeat(n), end.into()].concat().into_bytes();
+            assert_eq!(extract_command(&sent(254)), Ok(&[b'x'; 254][..]));
+            let too_long = Err("ERROR: command too long");
+            assert_eq!(extract_command(&sent(255)), too_long, "{end:?}");
+        }
     }
 
     /// Command forms and replies.
@@ -563,14 +570,18 @@ mod tests {
             ask(&p, b"GET_CAPABILITIES"),
             "CAPABILITIES: pan=[-36000,36000] tilt=[-36000,36000] zoom=[100,400]"
         );
-        // Far more than the server reads: the reply still arrives.
-        {
+        // More than the server reads: the reply still arrives. A line end at
+        // the limit does not hide what is behind it.
+        let two_lines = format!("ZOOM {:0249}\nZOOM 400", 300).into_bytes();
+        for sent in [vec![b'x'; 10_000], two_lines] {
             let mut s = UnixStream::connect(&p).unwrap();
-            s.write_all(&[b'x'; 10_000]).unwrap();
+            s.write_all(&sent).unwrap();
             let mut out = [0; 64];
             let n = s.read(&mut out).unwrap();
             assert_eq!(out[..n], b"ERROR: command too long"[..]);
         }
+        let longest = format!("ZOOM {:0249}\r\n", 300);
+        assert_eq!(ask(&p, longest.as_bytes()), "OK zoom=300");
         // Stop is prompt even with an idle client connected.
         let _idle = UnixStream::connect(&p).unwrap();
         std::thread::sleep(Duration::from_millis(50));

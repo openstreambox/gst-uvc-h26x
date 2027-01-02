@@ -11,11 +11,13 @@ cd "$(dirname "$0")/.."
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 for TARGET in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-  cargo tree --locked -e normal,no-proc-macro --target "$TARGET" --prefix none -f '{p}' >> "$TMP/tree"
+  cargo tree --color never --locked -e normal,no-proc-macro --target "$TARGET" --prefix none -f '{p}' > "$TMP/tree"
+  # The first line is the plugin itself. Brackets hold the folder of a crate,
+  # its repository, or (*) for one that came before.
+  sed '1d; s/ (.*//; s/ v/ /' "$TMP/tree" >> "$TMP/crates"
 done
 {
-  # A path in brackets is the plugin itself, (*) a crate that came before.
-  sed '/ (\//d; s/ (\*)$//; s/ v/ /' "$TMP/tree" | sort -u
+  sort -u "$TMP/crates"
   sed -n 's/^FROM rust:\([0-9.]*\)-.*/Rust \1/p' packaging/Dockerfile
 } > "$TMP/linked"
 {
