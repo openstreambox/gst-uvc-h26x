@@ -5,7 +5,6 @@
 
 use gst::prelude::*;
 use gst_base::prelude::*;
-use gstlibuvch264src::cache::HomeSource;
 use gstlibuvch264src::descriptors::build as b;
 use gstlibuvch264src::descriptors::{GUID_H264, GUID_H265};
 use gstlibuvch264src::element::{Hooks, UvcSrc};
@@ -26,10 +25,12 @@ fn init() {
     });
 }
 
+/// A folder for one test. The sockets go in here and a socket path holds only
+/// 107 bytes, so the folder must not depend on where the checkout is.
 fn tmpdir(tag: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "el-{}-{}-{}",
+    let d = std::env::temp_dir().join(format!(
+        "uvcsrc-{}-{}-{}",
         tag,
         std::process::id(),
         N.fetch_add(1, Ordering::SeqCst)
@@ -42,9 +43,7 @@ fn tmpdir(tag: &str) -> PathBuf {
 fn hooks(world: &Arc<World>, tmp: &Path) -> Hooks {
     Hooks {
         backend: MockBackend::new(world.clone()),
-        home: HomeSource {
-            override_home: Some(Some(tmp.into())),
-        },
+        cache_dir: Some(tmp.join("cache")),
         sysfs_root: tmp.join("sys"),
         xdg: Some(Some(tmp.into())),
         wait_unit: UNIT,
@@ -1292,11 +1291,13 @@ fn socket_commands() {
         ),
         (b"PAN_TILT 1000 -2000", "OK pan=1000 tilt=-2000"),
         (b"PAN_TILT 99999 0", "OK pan=36000 tilt=0"),
-        (b"PAN_TILT1000 2000", "OK pan=1000 tilt=2000"),
-        (b"PAN_TILT +5 -5 xyz", "OK pan=5 tilt=-5"),
+        (b"PAN_TILT 5 -5\n", "OK pan=5 tilt=-5"),
+        (b"PAN_TILT1000 2000", "ERROR: Unknown command"),
+        (b"PAN_TILT 1000 2000 xyz", "ERROR: Unknown command"),
         (b"ZOOM 250", "OK zoom=250"),
-        (b"ZOOM 9999", "OK zoom=400"),
-        (b"GET_POSITION\nZOOM 300", "OK pan=5 tilt=-5 zoom=400"),
+        (b"ZOOM 9999\r\n", "OK zoom=400"),
+        (b"ZOOM 300\nGET_POSITION", "ERROR: Unknown command"),
+        (b"GET_POSITION\n", "OK pan=5 tilt=-5 zoom=400"),
         (b" GET_POSITION", "ERROR: Unknown command"),
         (b"GET_POSITION ", "ERROR: Unknown command"),
         (b"pan_tilt 1 2", "ERROR: Unknown command"),
@@ -1515,6 +1516,43 @@ fn timestamps() {
     }
 }
 
+// ---- H.265 ----
+
+/// A camera with open GOPs: its random access points are CRA pictures (21),
+/// with RASL (8, 9) and RADL (6, 7) pictures behind them.
+#[test]
+fn h265_open_gop() {
+    let unit = |t: u8| vec![0, 0, 0, 1, t << 1, 1, 0x80, t];
+    let first = [32, 33, 34, 21].map(unit).concat();
+    let r = Rig::new(vec![CameraSpec::h265()], None);
+    r.state(gst::State::Playing).unwrap();
+    let w = r.world.clone();
+    let sent = [&unit(1), &first, &unit(8), &unit(6), &unit(0)].map(Vec::clone);
+    std::thread::spawn(move || {
+        for frame in sent.into_iter().chain([21, 9, 1].map(unit)) {
+            w.push_frame(0, &frame);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let want = [
+        (first.clone(), true),
+        (unit(6), false),
+        (unit(0), false),
+        (unit(21), true),
+        (unit(9), false),
+        (unit(1), false),
+    ];
+    for (k, (data, key_frame)) in want.into_iter().enumerate() {
+        let s = r.pull().unwrap_or_else(|| panic!("buffer {k}"));
+        let buf = s.buffer().unwrap();
+        assert_eq!(buf.map_readable().unwrap().as_slice(), data);
+        assert!(buf.pts().is_some() && buf.duration().is_some());
+        assert_eq!(buf.offset(), k as u64);
+        let delta = buf.flags().contains(gst::BufferFlags::DELTA_UNIT);
+        assert_eq!(delta, !key_frame, "buffer {k}");
+    }
+}
+
 // ---- Parameter-set cache ----
 
 #[test]
@@ -1525,7 +1563,7 @@ fn cache_file_written() {
     std::thread::spawn(move || feed(&w, 1, Duration::from_millis(10)));
     r.pull().unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    let dir = r.tmp.join(".spspps");
+    let dir = r.tmp.join("cache");
     let files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -2014,7 +2052,7 @@ fn buf_bytes(s: &gst::Sample) -> Vec<u8> {
 }
 
 fn cache_dir_files(tmp: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(tmp.join(".spspps"))
+    std::fs::read_dir(tmp.join("cache"))
         .map(|d| d.map(|e| e.unwrap().path()).collect())
         .unwrap_or_default()
 }
@@ -2027,7 +2065,7 @@ fn cache_path(tmp: &Path, w: i32, h: i32) -> PathBuf {
         h,
     ))
     .unwrap();
-    tmp.join(".spspps").join(name)
+    tmp.join("cache").join(name)
 }
 
 #[test]

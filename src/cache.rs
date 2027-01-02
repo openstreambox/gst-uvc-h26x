@@ -4,12 +4,12 @@
 //! Parameter-set file: the last SPS, PPS and VPS of a camera, kept between runs.
 
 use crate::bitstream::{iter_units, unit_class, Class, Codec, Held, MAX_PARAM_SET};
-use std::ffi::OsString;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Escape the complete selector. A literal underscore is itself escaped.
 pub fn escape_selector(sel: &[u8]) -> Vec<u8> {
@@ -41,33 +41,20 @@ pub fn file_name(sel: &[u8], codec: Codec, width: i32, height: i32) -> Vec<u8> {
     format!("sha256.{}{suffix}", hash.string().unwrap()).into_bytes()
 }
 
-/// Where HOME comes from: the process environment, or a test override
-/// (`Some(None)` means HOME unset).
-#[derive(Clone, Debug, Default)]
-pub struct HomeSource {
-    pub override_home: Option<Option<OsString>>,
-}
-
-impl HomeSource {
-    fn home(&self) -> Option<OsString> {
-        match &self.override_home {
-            Some(h) => h.clone(),
-            None => std::env::var_os("HOME"),
-        }
+/// The folder of the files: named after the package, in the cache folder of the
+/// user (XDG Base Directory Specification). None for a user without a home,
+/// whose cache folder would be in the root folder.
+pub fn default_dir() -> Option<PathBuf> {
+    let mut cache = glib::user_cache_dir();
+    if cache.is_relative() {
+        // GLib returns any XDG_CACHE_HOME. A relative one must be ignored.
+        cache = glib::home_dir().join(".cache");
     }
-    /// `<home>/.spspps`; an unset HOME gives `/.spspps`, with a log line.
-    pub fn dir(&self, log: &mut Vec<String>) -> PathBuf {
-        let home = match self.home() {
-            Some(h) => h,
-            None => {
-                log.push("HOME is not set; using /.spspps".into());
-                OsString::new()
-            }
-        };
-        let mut v = home.into_vec();
-        v.extend_from_slice(b"/.spspps");
-        PathBuf::from(OsString::from_vec(v))
+    let root = Path::new("/");
+    if cache.is_relative() || cache == root || cache == root.join(".cache") {
+        return None;
     }
+    Some(cache.join("gstreamer1.0-libuvcsrc"))
 }
 
 pub struct Key<'a> {
@@ -81,22 +68,24 @@ const PATH_MAX_LEN: usize = 4095;
 /// Room for the three sets plus other NALs in an existing Annex B file.
 const MAX_CACHE_BYTES: usize = 1024 * 1024;
 
-fn file_path(home: &HomeSource, key: &Key, log: &mut Vec<String>) -> Option<(PathBuf, PathBuf)> {
+fn file_path(dir: Option<&Path>, key: &Key, log: &mut Vec<String>) -> Option<PathBuf> {
     let sel = key.selector?;
-    let dir = home.dir(log);
-    let mut p = dir.as_os_str().as_bytes().to_vec();
-    p.push(b'/');
-    p.extend_from_slice(&file_name(sel, key.codec, key.width, key.height));
-    if p.len() > PATH_MAX_LEN {
+    let Some(dir) = dir else {
+        log.push("no cache folder; parameter sets are not kept".into());
+        return None;
+    };
+    let name = file_name(sel, key.codec, key.width, key.height);
+    let path = dir.join(OsStr::from_bytes(&name));
+    if path.as_os_str().len() > PATH_MAX_LEN {
         log.push("parameter-set file path too long; skipped".into());
         return None;
     }
-    Some((dir, PathBuf::from(OsString::from_vec(p))))
+    Some(path)
 }
 
 /// Load the last usable NAL of each parameter-set type, as on live input.
-pub fn read(home: &HomeSource, key: &Key, held: &mut Held, log: &mut Vec<String>) -> bool {
-    let Some((_, path)) = file_path(home, key, log) else {
+pub fn read(dir: Option<&Path>, key: &Key, held: &mut Held, log: &mut Vec<String>) -> bool {
+    let Some(path) = file_path(dir, key, log) else {
         return false;
     };
     let Ok(f) = fs::OpenOptions::new()
@@ -146,8 +135,8 @@ pub fn read(home: &HomeSource, key: &Key, held: &mut Held, log: &mut Vec<String>
 
 /// Write the held units to the file for the key. Failures are only
 /// logged.
-pub fn write(home: &HomeSource, key: &Key, held: &Held, log: &mut Vec<String>) -> bool {
-    let Some((dir, path)) = file_path(home, key, log) else {
+pub fn write(dir: Option<&Path>, key: &Key, held: &Held, log: &mut Vec<String>) -> bool {
+    let (Some(dir), Some(path)) = (dir, file_path(dir, key, log)) else {
         return false;
     };
     if [&held.vps, &held.sps, &held.pps]
@@ -157,11 +146,11 @@ pub fn write(home: &HomeSource, key: &Key, held: &Held, log: &mut Vec<String>) -
         log.push("skipping oversized parameter sets".into());
         return false;
     }
-    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&dir) {
-        if !dir.is_dir() {
-            log.push(format!("cannot create {dir:?}: {e}"));
-            return false;
-        }
+    // The XDG specification asks for this mode on folders that are missing.
+    let mut builder = fs::DirBuilder::new();
+    if let Err(e) = builder.recursive(true).mode(0o700).create(dir) {
+        log.push(format!("cannot create {dir:?}: {e}"));
+        return false;
     }
     // Publish only complete files, including when two sources share a key.
     // Use a separate short name so a full-length basename still works.
@@ -214,13 +203,45 @@ mod tests {
         assert_eq!(escape_selector(&[0xff, b'-', b'.']), b"_FF-_2E");
     }
 
+    /// GLib reads the environment once, so each case needs its own process.
+    #[test]
+    fn folder_from_environment() {
+        const CHILD: &str = "UVCSRC_TEST_PRINT_FOLDER";
+        if std::env::var_os(CHILD).is_some() {
+            println!("folder {:?}", default_dir());
+            return;
+        }
+        let folder = |home: Option<&str>, xdg: Option<&str>| {
+            let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+            c.args(["cache::tests::folder_from_environment", "--nocapture"])
+                .env(CHILD, "1")
+                .env_remove("HOME")
+                .env_remove("XDG_CACHE_HOME");
+            c.envs(home.map(|v| ("HOME", v)));
+            c.envs(xdg.map(|v| ("XDG_CACHE_HOME", v)));
+            let out = String::from_utf8(c.output().unwrap().stdout).unwrap();
+            let line = out.lines().find_map(|l| l.split_once("folder "));
+            line.expect(&out).1.to_string()
+        };
+        let some = |p: &str| format!("Some({:?})", format!("{p}/gstreamer1.0-libuvcsrc"));
+        assert_eq!(folder(Some("/h"), None), some("/h/.cache"));
+        assert_eq!(folder(Some("/h"), Some("")), some("/h/.cache"));
+        assert_eq!(folder(Some("/h"), Some("/c")), some("/c"));
+        // The XDG specification says to ignore a relative path.
+        assert_eq!(folder(Some("/h"), Some("c")), some("/h/.cache"));
+        // Never the root folder.
+        assert_eq!(folder(Some("/"), None), "None");
+        assert_eq!(folder(Some("/h"), Some("/")), "None");
+        assert_eq!(folder(Some(""), None), "None");
+        // Without HOME the user database counts.
+        assert!(!folder(None, None).starts_with("Some(\"/."));
+    }
+
     #[test]
     fn roundtrip() {
         let tmp = std::env::temp_dir().join(format!("uvcsrc-cache-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp).unwrap();
-        let home = HomeSource {
-            override_home: Some(Some(tmp.clone().into_os_string())),
-        };
+        // Neither folder exists yet.
+        let dir = tmp.join("uvc");
         let key = Key {
             selector: Some(b"serial:AB 12"),
             codec: Codec::H264,
@@ -233,24 +254,29 @@ mod tests {
             pps: vec![0, 0, 0, 1, 0x68, 2],
         };
         let mut log = vec![];
-        assert!(write(&home, &key, &held, &mut log));
-        let dir = tmp.join(".spspps");
+        assert!(write(Some(&dir), &key, &held, &mut log));
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
-            0o700 & !umask()
-        );
+        for d in [&tmp, &dir] {
+            assert_eq!(
+                std::fs::metadata(d).unwrap().permissions().mode() & 0o777,
+                0o700 & !umask()
+            );
+        }
         let f = dir.join("serial_3AAB_2012_h264_1280x720");
         assert_eq!(std::fs::read(&f).unwrap(), held.serialized(Codec::H264));
         let mut h2 = Held::default();
-        assert!(read(&home, &key, &mut h2, &mut log));
+        assert!(read(Some(&dir), &key, &mut h2, &mut log));
         assert_eq!(h2, held);
+        // No folder: nothing read or written, with a log line each.
+        assert!(!write(None, &key, &held, &mut log));
+        assert!(!read(None, &key, &mut h2, &mut log));
+        assert_eq!(log.len(), 2);
         // NULL selector: nothing read or written.
         let k0 = Key {
             selector: None,
             ..key
         };
-        assert!(!write(&home, &k0, &held, &mut log));
+        assert!(!write(Some(&dir), &k0, &held, &mut log));
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 

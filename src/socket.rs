@@ -37,95 +37,41 @@ pub fn default_path(xdg: Option<OsString>) -> Result<Vec<u8>, String> {
     Ok(p)
 }
 
-/// The command in what one read returned.
+/// The command in what one read returned, without its line end.
 pub fn extract_command(buf: &[u8]) -> Result<&[u8], &'static str> {
-    if let Some(i) = buf.iter().position(|&b| b == b'\n' || b == b'\r' || b == 0) {
-        Ok(&buf[..i])
-    } else if buf.len() == 255 {
-        Err("ERROR: command too long")
-    } else {
-        Ok(buf)
+    match buf.strip_suffix(b"\n") {
+        Some(line) => Ok(line.strip_suffix(b"\r").unwrap_or(line)),
+        None if buf.len() == 255 => Err("ERROR: command too long"),
+        None => Ok(buf),
     }
 }
 
-fn is_c_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+/// The `N` numbers of the command `name`: decimal, in the range of `i32`, each
+/// behind exactly one space.
+fn numbers<const N: usize>(cmd: &[u8], name: &str) -> Option<[i32; N]> {
+    let args = std::str::from_utf8(cmd).ok()?.strip_prefix(name)?;
+    let values: Vec<i32> = args
+        .strip_prefix(' ')?
+        .split(' ')
+        // `parse` also takes a plus sign.
+        .map(|v| v.parse().ok().filter(|_| !v.starts_with('+')))
+        .collect::<Option<_>>()?;
+    values.try_into().ok()
 }
 
-/// `%d` with C `scanf` rules: leading white space, an optional sign, at
-/// least one digit. Values outside the 32-bit range follow the usual C
-/// library behaviour of a saturating 64-bit conversion truncated to `int`.
-fn scan_d(s: &[u8], mut i: usize) -> Option<(i32, usize)> {
-    while i < s.len() && is_c_space(s[i]) {
-        i += 1;
-    }
-    let neg = match s.get(i) {
-        Some(b'-') => {
-            i += 1;
-            true
-        }
-        Some(b'+') => {
-            i += 1;
-            false
-        }
-        _ => false,
-    };
-    let start = i;
-    let mut v: i64 = 0;
-    let mut sat = false;
-    while i < s.len() && s[i].is_ascii_digit() {
-        let d = (s[i] - b'0') as i64;
-        if !sat {
-            match v.checked_mul(10).and_then(|x| {
-                if neg {
-                    x.checked_sub(d)
-                } else {
-                    x.checked_add(d)
-                }
-            }) {
-                Some(x) => v = x,
-                None => {
-                    sat = true;
-                    v = if neg { i64::MIN } else { i64::MAX };
-                }
-            }
-        }
-        i += 1;
-    }
-    if i == start {
-        return None;
-    }
-    Some((v as i32, i))
-}
-
-/// `sscanf(cmd, "<kw> %d ...")` for `n` numbers; only a full match counts.
-fn scan(cmd: &[u8], kw: &[u8], n: usize) -> Option<Vec<i32>> {
-    if !cmd.starts_with(kw) {
-        return None;
-    }
-    let mut i = kw.len();
-    let mut out = Vec::with_capacity(n);
-    for _ in 0..n {
-        let (v, j) = scan_d(cmd, i)?;
-        out.push(v);
-        i = j;
-    }
-    Some(out)
-}
-
-/// The reply to one command.
+/// The reply to one command. Only the forms the README shows are commands.
 pub fn reply(cmd: &[u8], t: &dyn SocketTarget) -> String {
-    if let Some(v) = scan(cmd, b"PAN_TILT", 2) {
+    if let Some([pan, tilt]) = numbers(cmd, "PAN_TILT") {
         let s = t.state();
         if !s.pan.supported && !s.tilt.supported {
             return "ERROR: pan/tilt not supported".into();
         }
         let mut ok = true;
         if s.pan.supported {
-            ok &= t.write(Which::Pan, v[0]);
+            ok &= t.write(Which::Pan, pan);
         }
         if s.tilt.supported {
-            ok &= t.write(Which::Tilt, v[1]);
+            ok &= t.write(Which::Tilt, tilt);
         }
         if !ok {
             return "ERROR: pan/tilt transfer failed".into();
@@ -133,11 +79,11 @@ pub fn reply(cmd: &[u8], t: &dyn SocketTarget) -> String {
         let s = t.state();
         return format!("OK pan={} tilt={}", s.pan.cur, s.tilt.cur);
     }
-    if let Some(v) = scan(cmd, b"ZOOM", 1) {
+    if let Some([zoom]) = numbers(cmd, "ZOOM") {
         if !t.state().zoom.supported {
             return "ERROR: zoom not supported".into();
         }
-        if !t.write(Which::Zoom, v[0]) {
+        if !t.write(Which::Zoom, zoom) {
             return "ERROR: zoom transfer failed".into();
         }
         return format!("OK zoom={}", t.state().zoom.cur);
@@ -448,15 +394,17 @@ mod tests {
         }
     }
 
-    /// Terminators, length limit.
+    /// One line end, length limit.
     #[test]
     fn extract() {
-        assert_eq!(
-            extract_command(b"GET_POSITION\nxx"),
-            Ok(&b"GET_POSITION"[..])
-        );
-        assert_eq!(extract_command(b"A\rB"), Ok(&b"A"[..]));
-        assert_eq!(extract_command(b"A\0B"), Ok(&b"A"[..]));
+        for sent in [&b"ZOOM 1"[..], b"ZOOM 1\n", b"ZOOM 1\r\n"] {
+            assert_eq!(extract_command(sent), Ok(&b"ZOOM 1"[..]));
+        }
+        // Anything else stays in the command and makes it unknown.
+        assert_eq!(extract_command(b"A\nB"), Ok(&b"A\nB"[..]));
+        assert_eq!(extract_command(b"A\n\n"), Ok(&b"A\n"[..]));
+        assert_eq!(extract_command(b"A\r"), Ok(&b"A\r"[..]));
+        assert_eq!(extract_command(b"A\0"), Ok(&b"A\0"[..]));
         assert_eq!(
             extract_command(&[b'x'; 255]),
             Err("ERROR: command too long")
@@ -472,19 +420,17 @@ mod tests {
     fn replies() {
         let t = target(true, true, true, false);
         assert_eq!(reply(b"PAN_TILT 100 -200", &t), "OK pan=100 tilt=-200");
-        assert_eq!(reply(b"PAN_TILT+5-6 trailing", &t), "OK pan=5 tilt=-6");
-        assert_eq!(reply(b" PAN_TILT 1 2", &t), "ERROR: Unknown command");
-        assert_eq!(reply(b"PAN_TILT 1", &t), "ERROR: Unknown command");
-        assert_eq!(reply(b"pan_tilt 1 2", &t), "ERROR: Unknown command");
         assert_eq!(reply(b"ZOOM 1000", &t), "OK zoom=400");
-        assert_eq!(reply(b"ZOOM\t150x", &t), "OK zoom=150");
-        assert_eq!(reply(b"GET_POSITION", &t), "OK pan=5 tilt=-6 zoom=150");
-        assert_eq!(reply(b"GET_POSITION ", &t), "ERROR: Unknown command");
+        assert_eq!(reply(b"ZOOM 0150", &t), "OK zoom=150");
+        assert_eq!(reply(b"GET_POSITION", &t), "OK pan=100 tilt=-200 zoom=150");
+        assert_eq!(
+            reply(b"PAN_TILT 2147483647 -2147483648", &t),
+            "OK pan=36000 tilt=-36000"
+        );
         assert_eq!(
             reply(b"GET_CAPABILITIES", &t),
             "CAPABILITIES: pan=[-36000,36000] tilt=[-36000,36000] zoom=[100,400]"
         );
-        assert_eq!(reply(b"", &t), "ERROR: Unknown command");
         let t = target(true, false, true, false);
         assert_eq!(
             reply(b"GET_CAPABILITIES", &t),
@@ -505,13 +451,50 @@ mod tests {
         assert_eq!(reply(b"ZOOM 1", &t), "ERROR: zoom transfer failed");
     }
 
-    /// Out-of-range numbers are truncated the way C's `sscanf` does it.
+    /// Only the documented forms are commands. Nothing else moves the camera.
     #[test]
-    fn number_overflow() {
-        assert_eq!(scan_d(b"2147483648", 0).unwrap().0, i32::MIN);
-        assert_eq!(scan_d(b"99999999999999999999", 0).unwrap().0, -1);
-        assert_eq!(scan_d(b" -12x", 0), Some((-12, 4)));
-        assert_eq!(scan_d(b"-", 0), None);
+    fn unknown_commands() {
+        let t = target(true, true, true, false);
+        for cmd in [
+            "",
+            "PAN_TILT",
+            "PAN_TILT ",
+            "PAN_TILT 1",
+            "PAN_TILT 1 ",
+            "PAN_TILT 1 2 ",
+            "PAN_TILT 1 2 3",
+            "PAN_TILT 1 2 text",
+            "PAN_TILT 1 2\nZOOM 3",
+            "PAN_TILT  1 2",
+            "PAN_TILT 1  2",
+            "PAN_TILT\t1 2",
+            "PAN_TILT 1\t2",
+            "PAN_TILT1 2",
+            "PAN_TILT+5-6",
+            "PAN_TILT +5 -6",
+            "PAN_TILT - 6",
+            "PAN_TILT 1.5 2",
+            "PAN_TILT 0x1 2",
+            "PAN_TILT 2147483648 0",
+            "PAN_TILT 0 -2147483649",
+            "PAN_TILT 0 99999999999999999999",
+            " PAN_TILT 1 2",
+            "pan_tilt 1 2",
+            "ZOOM",
+            "ZOOM150",
+            "ZOOM\t150",
+            "ZOOM 150x",
+            "ZOOM 1 2",
+            "GET_POSITION ",
+            "GET_POSITION 1",
+            "GET_POSITION\0",
+            "GET_CAPABILITIES\r",
+        ] {
+            let r = reply(cmd.as_bytes(), &t);
+            assert_eq!(r, "ERROR: Unknown command", "{cmd:?}");
+        }
+        assert_eq!(reply(b"ZOOM \xff", &t), "ERROR: Unknown command");
+        assert!(t.writes.lock().unwrap().is_empty());
     }
 
     fn tmpdir(tag: &str) -> PathBuf {
@@ -580,6 +563,14 @@ mod tests {
             ask(&p, b"GET_CAPABILITIES"),
             "CAPABILITIES: pan=[-36000,36000] tilt=[-36000,36000] zoom=[100,400]"
         );
+        // Far more than the server reads: the reply still arrives.
+        {
+            let mut s = UnixStream::connect(&p).unwrap();
+            s.write_all(&[b'x'; 10_000]).unwrap();
+            let mut out = [0; 64];
+            let n = s.read(&mut out).unwrap();
+            assert_eq!(out[..n], b"ERROR: command too long"[..]);
+        }
         // Stop is prompt even with an idle client connected.
         let _idle = UnixStream::connect(&p).unwrap();
         std::thread::sleep(Duration::from_millis(50));

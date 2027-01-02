@@ -93,12 +93,19 @@ Run `gst-inspect-1.0 libuvcsrc` for the full property list and the
 `set-ptz` and `filter-deliverable-caps` action signals.
 
 The control socket accepts `PAN_TILT <pan> <tilt>`, `ZOOM <zoom>`,
-`GET_POSITION` and `GET_CAPABILITIES`. Use a unique socket path per instance
+`GET_POSITION` and `GET_CAPABILITIES`. Send one command per connection, with
+decimal numbers and single spaces. A line end is optional. The reply to
+anything else starts with `ERROR:`. Use a unique socket path per instance
 if you set it manually.
 
-The source caches codec parameter sets in `~/.spspps` by camera selector,
-codec and frame size. Use `index=serial:<serial>` if camera order can vary.
-Delete the directory to clear the cache.
+The source caches codec parameter sets by camera selector, codec and frame
+size in `$XDG_CACHE_HOME/gstreamer1.0-libuvcsrc`, usually
+`~/.cache/gstreamer1.0-libuvcsrc`. Use `index=serial:<serial>` if camera
+order can vary. Delete the directory to clear the cache. A service without a
+home directory needs `XDG_CACHE_HOME`, otherwise nothing is cached.
+
+Older versions used `~/.spspps`. You can delete that directory. The first
+start after the update takes the parameter sets from the camera again.
 
 ## Known limits
 
