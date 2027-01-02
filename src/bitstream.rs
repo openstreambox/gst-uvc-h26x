@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 //! Annex B handling of one delivery: unit scan, classification, access unit

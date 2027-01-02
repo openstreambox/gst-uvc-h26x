@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
 name: Release Debian packages
 
 on:
@@ -33,6 +36,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
       - name: Run unit and integration tests
         run: cargo test --locked -- --test-threads=4
+      - name: Check third-party notices
+        run: sh packaging/copyright-check.sh
 
   deny:
     runs-on: ubuntu-latest

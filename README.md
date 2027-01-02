@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
+SPDX-License-Identifier: LGPL-2.1-or-later
+-->
+
 # gst-uvc-h26x
 
 `libuvcsrc` is a GStreamer source for UVC cameras that output H.264 or H.265.

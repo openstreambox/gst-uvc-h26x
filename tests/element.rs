@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 //! Element tests on the in-process mock device (`mock::World`).

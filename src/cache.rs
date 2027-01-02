@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 //! Parameter-set file: the last SPS, PPS and VPS of a camera, kept between runs.

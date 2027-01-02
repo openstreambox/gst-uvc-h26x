@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 //! In-process mock UVC device for tests. No kernel module, root or hardware.

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Installs a built package in a clean Debian trixie container (glibc 2.41,
 # GStreamer 1.26) and inspects the plugin with a new registry.

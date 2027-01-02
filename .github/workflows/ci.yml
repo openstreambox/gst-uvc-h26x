@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Paul Golmann and contributors
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
 name: CI
 
 on:
@@ -40,6 +43,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: docker://fsfe/reuse:6.3.0@sha256:2748d04c2adeb747c9a44831bc99a9cbfd7bf7ff6fc371a4b63204944e3e47b6
+        with:
+          args: lint
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   test:
@@ -74,6 +80,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
       - name: Run unit and integration tests
         run: cargo test --locked -- --test-threads=4
+      - name: Check third-party notices
+        run: sh packaging/copyright-check.sh
 
   deb:
     runs-on: ubuntu-latest
